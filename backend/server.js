@@ -19,8 +19,9 @@ const COMMAND_TYPES = new Set([
 ]);
 
 // In-memory stores
-const commands = []; // {id, type, args, status, created_at, result}
+const commands = []; // {id, type, args, status, created_at, result, device_id?}
 const screenshots = new Map(); // device_id -> [shot, ...] newest last, max 5
+const devices = new Map(); // device_id -> last_seen ISO timestamp (updated on every poll)
 
 function newId(prefix) {
   return prefix + crypto.randomBytes(8).toString('hex');
@@ -86,6 +87,7 @@ function publicCommand(c) {
     created_at: c.created_at,
   };
   if (c.result !== undefined) out.result = c.result;
+  if (c.device_id !== undefined) out.device_id = c.device_id;
   return out;
 }
 
@@ -120,6 +122,11 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const args = body.args && typeof body.args === 'object' ? body.args : {};
+      // Optional targeting: a command with device_id is only dispatched to
+      // that device. Untargeted commands (the v1 default) go to any device,
+      // so existing behaviour is unchanged.
+      const target = typeof body.device_id === 'string' && body.device_id
+        ? body.device_id : undefined;
       const cmd = {
         id: newId('cmd_'),
         type: body.type,
@@ -127,6 +134,7 @@ const server = http.createServer(async (req, res) => {
         status: 'queued',
         created_at: new Date().toISOString(),
         result: undefined,
+        device_id: target,
       };
       commands.push(cmd);
       sendJson(res, 200, { id: cmd.id, type: cmd.type, status: 'queued' });
@@ -135,7 +143,13 @@ const server = http.createServer(async (req, res) => {
 
     // GET /api/commands/next?device_id=<id> — agent poll (FIFO, marks dispatched)
     if (req.method === 'GET' && path === '/api/commands/next') {
-      const cmd = commands.find((c) => c.status === 'queued');
+      // Record last_seen for the polling device on every poll.
+      const pollDevice = url.searchParams.get('device_id') || '';
+      if (pollDevice) devices.set(pollDevice, new Date().toISOString());
+      // Only dispatch commands this device can take: untargeted ones, or
+      // ones targeted at this device. (Untargeted = all v1 commands.)
+      const cmd = commands.find((c) => c.status === 'queued' &&
+        (c.device_id === undefined || c.device_id === pollDevice));
       if (!cmd) {
         sendJson(res, 200, { command: null });
         return;
@@ -149,6 +163,19 @@ const server = http.createServer(async (req, res) => {
           created_at: cmd.created_at,
         },
       });
+      return;
+    }
+
+    // GET /api/devices — operator health view: last_seen per device plus
+    // how many queued commands that device could pick up.
+    if (req.method === 'GET' && path === '/api/devices') {
+      const list = [];
+      for (const [deviceId, lastSeen] of devices) {
+        const queued = commands.filter((c) => c.status === 'queued' &&
+          (c.device_id === undefined || c.device_id === deviceId)).length;
+        list.push({ device_id: deviceId, last_seen: lastSeen, queued });
+      }
+      sendJson(res, 200, { devices: list });
       return;
     }
 
