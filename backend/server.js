@@ -1,5 +1,5 @@
 'use strict';
-// Murshid Remote — backend v1 (Stage 1)
+// Murshid Remote — backend v1.1 (Stage 1 + v1.3 control commands)
 // Node.js, zero dependencies (built-in http only).
 // In-memory queue + results + last-5-screenshots store.
 // Auth: header X-Murshid-Token must match env REMOTE_TOKEN on all /api/*.
@@ -16,6 +16,12 @@ const COMMAND_TYPES = new Set([
   'INSTALL_APK',
   'LAUNCH_APP',
   'SCREENSHOT',
+  // v1.3 remote control (agent ControlService, Accessibility)
+  'TAP',
+  'TYPE',
+  'BACK',
+  'HOME',
+  'SWIPE',
 ]);
 
 // In-memory stores
